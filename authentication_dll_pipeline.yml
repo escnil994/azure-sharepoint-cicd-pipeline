@@ -1,0 +1,83 @@
+trigger:
+- none
+
+pool:
+  vmImage: 'windows-latest'
+
+variables:
+  buildConfiguration: 'Release'
+
+steps:
+- task: UseDotNet@2
+  inputs:
+    packageType: 'sdk'
+    version: '8.x' 
+    installationPath: $(Agent.ToolsDirectory)/dotnet
+
+- script: |
+    dotnet build --configuration $(buildConfiguration)
+  displayName: 'Build project'
+
+- task: CopyFiles@2
+  inputs:
+    contents: '**/*.dll'
+    targetFolder: '$(Build.ArtifactStagingDirectory)'
+
+- task: PowerShell@2
+  inputs:
+    targetType: 'inline'
+    script: |
+      Write-Host "Listado de archivos en $(Build.ArtifactStagingDirectory):"
+      Get-ChildItem -Path "$(Build.ArtifactStagingDirectory)" -Recurse
+  displayName: 'List files in Build Artifact Staging Directory'
+
+- task: PowerShell@2
+  inputs:
+    targetType: 'inline'
+    script: |
+      $params = @{
+        clientId    = "$(CLIENT_ID)"
+        clientSecret = "$(CLIENT_SECRET)"
+        tenantId    = "$(TENANT_ID)"
+        domain      = "$(SHAREPOINT_DOMAIN)"
+        sitePath    = "$(SHAREPOINT_SITE)"
+        library     = "$(SHAREPOINT_LIBRARY_NAME)"
+      }
+      
+      $dllPath = "D:\a\1\a\bin\Release\net8.0\AuthenticationLibrary.dll"
+      
+      if (!(Test-Path $dllPath)) { exit 1 }
+      
+      $tokenResponse = Invoke-RestMethod -Uri "https://login.microsoftonline.com/$($params.tenantId)/oauth2/v2.0/token" -Method POST -Body @{
+          client_id     = $params.clientId
+          scope         = "https://graph.microsoft.com/.default"
+          client_secret = $params.clientSecret
+          grant_type    = "client_credentials"
+      }
+      $token = $tokenResponse.access_token
+      
+      $headers = @{
+        "Authorization" = "Bearer $token"
+        "Accept"        = "application/json"
+      }
+      
+      $siteResponse = Invoke-RestMethod -Uri "https://graph.microsoft.com/v1.0/sites/$($params.domain):$($params.sitePath)" -Headers $headers
+      $siteId = $siteResponse.id
+      
+      $driveResponse = Invoke-RestMethod -Uri "https://graph.microsoft.com/v1.0/sites/$siteId/drives" -Headers $headers
+      $driveId = $driveResponse.value.Where({$_.name -eq $params.library}).id
+      
+      $fileName = Split-Path $dllPath -Leaf
+      
+      $uploadUri = "https://graph.microsoft.com/v1.0/sites/${siteId}/drives/${driveId}/root:/${fileName}:/content"
+      
+      Invoke-RestMethod -Uri $uploadUri -Headers $headers -Method Put -Body ([System.IO.File]::ReadAllBytes($dllPath)) -ContentType "application/octet-stream"
+  displayName: 'Upload to SharePoint'
+
+
+- task: PublishBuildArtifacts@1
+  inputs:
+    pathToPublish: '$(Build.ArtifactStagingDirectory)'
+    artifactName: 'dll-artifacts'  # Usa un nombre descriptivo para el artefacto
+    publishLocation: 'Container'
+  displayName: 'Publish DLL artifacts'
