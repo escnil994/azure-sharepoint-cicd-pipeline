@@ -1,34 +1,46 @@
+# rama por la que se iniciará el pipeline 
 trigger:
-- main
+- main # ingrese la rama que prefiera o none para ejecutar manualmente
 
+
+# Imagen a usar 
 pool:
   vmImage: 'windows-latest'
 
+# Variables a usar
 variables:
-  buildConfiguration: 'Release'
+  buildConfiguration: 'Release' # ingresa la version que desee 
 
+# descargar la versión de .Net
 steps:
 - task: UseDotNet@2
   inputs:
     packageType: 'sdk'
-    version: '8.x' 
+    version: '8.x'  # ingresa la version que se necesita 
     installationPath: $(Agent.ToolsDirectory)/dotnet
 
+
+# Compilar la DLL
 - script: |
     dotnet build --configuration $(buildConfiguration)
   displayName: 'Build project'
 
+
+ # Copiar la DLL en una ruta temporal 
 - task: CopyFiles@2
   inputs:
     contents: 'bin/Release/**/*.dll'
-    targetFolder: '$(Build.ArtifactStagingDirectory)'
+    targetFolder: '$(Build.ArtifactStagingDirectory)/dll-artifacts'
+    flattenFolders: true
 
 
 
+# Publicar la DLL en SharePoint 
 - task: PowerShell@2
   inputs:
     targetType: 'inline'
     script: |
+      # Estas son todas variable de entorno, configuradas en Azure Devops 
       $params = @{
         clientId    = "$(CLIENT_ID)"
         clientSecret = "$(CLIENT_SECRET)"
@@ -69,9 +81,11 @@ steps:
   displayName: 'Upload to SharePoint'
 
 
+
+# Publicar la dll en artifacts de Azure Devops del proyecto 
 - task: PublishBuildArtifacts@1
   inputs:
-    pathToPublish: '$(Build.ArtifactStagingDirectory)'
-    artifactName: 'dll-artifacts'  # Usa un nombre descriptivo para el artefacto
+    pathToPublish: '$(Build.ArtifactStagingDirectory)/dll-artifacts'
+    artifactName: 'dll-artifacts'
     publishLocation: 'Container'
   displayName: 'Publish DLL artifacts'
