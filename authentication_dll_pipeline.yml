@@ -20,16 +20,10 @@ steps:
 
 - task: CopyFiles@2
   inputs:
-    contents: '**/*.dll'
+    contents: 'bin/Release/**/*.dll'
     targetFolder: '$(Build.ArtifactStagingDirectory)'
 
-- task: PowerShell@2
-  inputs:
-    targetType: 'inline'
-    script: |
-      Write-Host "Listado de archivos en $(Build.ArtifactStagingDirectory):"
-      Get-ChildItem -Path "$(Build.ArtifactStagingDirectory)" -Recurse
-  displayName: 'List files in Build Artifact Staging Directory'
+
 
 - task: PowerShell@2
   inputs:
