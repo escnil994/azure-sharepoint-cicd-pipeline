@@ -54,10 +54,10 @@ steps:
       # Verificar si la DLL existe en la ruta especificada
       if (!(Test-Path $dllPath)) {
           Write-Host "La DLL no se encuentra en la ruta especificada: $dllPath"
-          Write-Host "Buscando AuthenticationLibrary.dll en D:\a\1\a\bin\"
+          Write-Host "Buscando AuthenticationLibrary.dll en D:\a\1\a\"
           
           # Realizar una búsqueda recursiva en D:\a\1\a\bin\
-          $searchResult = Get-ChildItem -Path "D:\a\1\a\bin\" -Recurse -Filter "AuthenticationLibrary.dll"
+          $searchResult = Get-ChildItem -Path "D:\a\1\a\" -Recurse -Filter "AuthenticationLibrary.dll"
           
           if ($searchResult) {
               # Si se encuentra la DLL, mostrar su ubicación
