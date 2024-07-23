@@ -40,7 +40,6 @@ steps:
   inputs:
     targetType: 'inline'
     script: |
-      # Estas son todas variable de entorno, configuradas en Azure Devops 
       $params = @{
         clientId    = "$(CLIENT_ID)"
         clientSecret = "$(CLIENT_SECRET)"
@@ -52,8 +51,12 @@ steps:
       
       $dllPath = "D:\a\1\a\bin\Release\net8.0\AuthenticationLibrary.dll"
       
-      if (!(Test-Path $dllPath)) { exit 1 }
-      
+
+      if (!(Test-Path $dllPath)) { 
+      Write-Host "La DLL no se encuentra en la ruta especificada: $dllPath"
+      exit 1 
+      }
+
       $tokenResponse = Invoke-RestMethod -Uri "https://login.microsoftonline.com/$($params.tenantId)/oauth2/v2.0/token" -Method POST -Body @{
           client_id     = $params.clientId
           scope         = "https://graph.microsoft.com/.default"
