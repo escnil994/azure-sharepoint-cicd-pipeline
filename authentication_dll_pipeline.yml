@@ -49,13 +49,27 @@ steps:
         library     = "$(SHAREPOINT_LIBRARY_NAME)"
       }
       
-      $dllPath = "D:\a\1\a\bin\Release\net8.0\AuthenticationLibrary.dll"
-      
+      $dllPath = "D:\a\1\a\bin\Release\**\AuthenticationLibrary.dll"
 
-      if (!(Test-Path $dllPath)) { 
-      Write-Host "La DLL no se encuentra en la ruta especificada: $dllPath"
-      exit 1 
+      # Verificar si la DLL existe en la ruta especificada
+      if (!(Test-Path $dllPath)) {
+          Write-Host "La DLL no se encuentra en la ruta especificada: $dllPath"
+          Write-Host "Buscando AuthenticationLibrary.dll en D:\a\1\a\bin\"
+          
+          # Realizar una búsqueda recursiva en D:\a\1\a\bin\
+          $searchResult = Get-ChildItem -Path "D:\a\1\a\bin\" -Recurse -Filter "AuthenticationLibrary.dll"
+          
+          if ($searchResult) {
+              # Si se encuentra la DLL, mostrar su ubicación
+              Write-Host "La DLL se encontró en: $($searchResult.FullName)"
+              $dllPath = $searchResult.FullName
+          } else {
+              # Si no se encuentra la DLL, mostrar un mensaje de error y salir
+              Write-Host "No se pudo encontrar AuthenticationLibrary.dll en D:\a\1\a\bin\"
+              exit 1
+          }
       }
+
 
       $tokenResponse = Invoke-RestMethod -Uri "https://login.microsoftonline.com/$($params.tenantId)/oauth2/v2.0/token" -Method POST -Body @{
           client_id     = $params.clientId
