@@ -37,7 +37,7 @@ namespace AuthenticationLibrary
         public bool ValidateCredentials(string username, string password)
         {
             
-            return password == "password5";
+            return password == "password" && username == "user";
         }
     }
 }
