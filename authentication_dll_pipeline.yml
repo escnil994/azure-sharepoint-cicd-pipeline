@@ -3,7 +3,7 @@
 
 
 
-branch:
+trigger:
 - main
 
 pool:
