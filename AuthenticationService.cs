@@ -37,7 +37,7 @@ namespace AuthenticationLibrary
         {
             string email = username;
             
-            return password == "password" && email == username;
+            return password == "password" && username == "user";
         }
     }
 }
