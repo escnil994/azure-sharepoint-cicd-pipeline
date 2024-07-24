@@ -1,5 +1,4 @@
-﻿// AuthenticationService.cs
-using System;
+﻿using System;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
@@ -36,13 +35,13 @@ namespace AuthenticationLibrary
 
         public bool ValidateCredentials(string username, string password)
         {
+            string email = username;
             
-            return password == "password" && username == "Ana Rodríguez";
+            return password == "password" && email == username;
         }
     }
 }
 
-// IAuthenticationService.cs
 namespace AuthenticationLibrary
 {
     public interface IAuthenticationService
