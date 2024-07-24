@@ -1,102 +1,93 @@
-# rama por la que se iniciará el pipeline 
-trigger:
-- main # ingrese la rama que prefiera o none para ejecutar manualmente
 
 
-# Imagen a usar 
+
+
+
+branch:
+- main
+
 pool:
   vmImage: 'windows-latest'
 
-# Variables a usar
 variables:
-  buildConfiguration: 'Release' # ingresa la version que desee 
+  buildConfiguration: 'Release'
 
-# descargar la versión de .Net
-steps:
-- task: UseDotNet@2
-  inputs:
-    packageType: 'sdk'
-    version: '8.x'  # ingresa la version que se necesita 
-    installationPath: $(Agent.ToolsDirectory)/dotnet
+stages:
+- stage: Build
+  jobs:
+  - job: BuildJob
+    steps:
+    - task: UseDotNet@2
+      inputs:
+        packageType: 'sdk'
+        version: '8.x'
+        installationPath: $(Agent.ToolsDirectory)/dotnet
 
+    - script: |
+        dotnet build --configuration $(buildConfiguration)
+      displayName: 'Build project'
 
-# Compilar la DLL
-- script: |
-    dotnet build --configuration $(buildConfiguration)
-  displayName: 'Build project'
+    - task: CopyFiles@2
+      inputs:
+        contents: 'bin/Release/**/*.dll'
+        targetFolder: '$(Build.ArtifactStagingDirectory)/dll-artifacts'
+        flattenFolders: true
 
-
- # Copiar la DLL en una ruta temporal 
-- task: CopyFiles@2
-  inputs:
-    contents: 'bin/Release/**/*.dll'
-    targetFolder: '$(Build.ArtifactStagingDirectory)/dll-artifacts'
-    flattenFolders: true
-
-
-
-# Publicar la DLL en SharePoint 
-- task: PowerShell@2
-  inputs:
-    targetType: 'inline'
-    script: |
-      $params = @{
-        clientId    = "$(CLIENT_ID)"
-        clientSecret = "$(CLIENT_SECRET)"
-        tenantId    = "$(TENANT_ID)"
-        domain      = "$(SHAREPOINT_DOMAIN)"
-        sitePath    = "$(SHAREPOINT_SITE)"
-        library     = "$(SHAREPOINT_LIBRARY_NAME)"
-      }
-      
-      $dllPath = "$(Build.ArtifactStagingDirectory)\dll-artifacts\AuthenticationLibrary.dll"
-
-      # Verificar si la DLL existe en la ruta especificada
-      if (!(Test-Path $dllPath)) {
-          Write-Host "Buscando AuthenticationLibrary.dll en $(Build.ArtifactStagingDirectory)"
-          $searchResult = Get-ChildItem -Path "$(Build.ArtifactStagingDirectory)" -Recurse -Filter "AuthenticationLibrary.dll"
-          
-          if ($searchResult) {
+- stage: PublishToSharePoint
+  jobs:
+  - job: UploadToSharePoint
+    steps:
+    - task: PowerShell@2
+      inputs:
+        targetType: 'inline'
+        script: |
+          $params = @{
+            clientId = "$(CLIENT_ID)"
+            clientSecret = "$(CLIENT_SECRET)"
+            tenantId = "$(TENANT_ID)"
+            domain = "$(SHAREPOINT_DOMAIN)"
+            sitePath = "$(SHAREPOINT_SITE)"
+            library = "$(SHAREPOINT_LIBRARY_NAME)"
+          }
+          $dllPath = "$(Build.ArtifactStagingDirectory)\dll-artifacts\AuthenticationLibrary.dll"
+          # Verificar si la DLL existe en la ruta especificada
+          if (!(Test-Path $dllPath)) {
+            Write-Host "Buscando AuthenticationLibrary.dll en $(Build.ArtifactStagingDirectory)"
+            $searchResult = Get-ChildItem -Path "$(Build.ArtifactStagingDirectory)" -Recurse -Filter "AuthenticationLibrary.dll"
+            if ($searchResult) {
               $dllPath = $searchResult.FullName
-          } else {
+            } else {
               Write-Host "No se pudo encontrar AuthenticationLibrary.dll en $(Build.ArtifactStagingDirectory)"
               exit 1
+            }
           }
-      }
+          $tokenResponse = Invoke-RestMethod -Uri "https://login.microsoftonline.com/$($params.tenantId)/oauth2/v2.0/token" -Method POST -Body @{
+            client_id = $params.clientId
+            scope = "https://graph.microsoft.com/.default"
+            client_secret = $params.clientSecret
+            grant_type = "client_credentials"
+          }
+          $token = $tokenResponse.access_token
+          $headers = @{
+            "Authorization" = "Bearer $token"
+            "Accept" = "application/json"
+          }
+          $siteResponse = Invoke-RestMethod -Uri "https://graph.microsoft.com/v1.0/sites/$($params.domain):$($params.sitePath)" -Headers $headers
+          $siteId = $siteResponse.id
+          $driveResponse = Invoke-RestMethod -Uri "https://graph.microsoft.com/v1.0/sites/$siteId/drives" -Headers $headers
+          $driveId = $driveResponse.value.Where({$_.name -eq $params.library}).id
+          $fileName = Split-Path $dllPath -Leaf
+          $uploadUri = "https://graph.microsoft.com/v1.0/sites/${siteId}/drives/${driveId}/root:/${fileName}:/content"
+          Invoke-RestMethod -Uri $uploadUri -Headers $headers -Method Put -Body ([System.IO.File]::ReadAllBytes($dllPath)) -ContentType "application/octet-stream"
+      displayName: 'Upload to SharePoint'
 
-
-      $tokenResponse = Invoke-RestMethod -Uri "https://login.microsoftonline.com/$($params.tenantId)/oauth2/v2.0/token" -Method POST -Body @{
-          client_id     = $params.clientId
-          scope         = "https://graph.microsoft.com/.default"
-          client_secret = $params.clientSecret
-          grant_type    = "client_credentials"
-      }
-      $token = $tokenResponse.access_token
-      
-      $headers = @{
-        "Authorization" = "Bearer $token"
-        "Accept"        = "application/json"
-      }
-      
-      $siteResponse = Invoke-RestMethod -Uri "https://graph.microsoft.com/v1.0/sites/$($params.domain):$($params.sitePath)" -Headers $headers
-      $siteId = $siteResponse.id
-      
-      $driveResponse = Invoke-RestMethod -Uri "https://graph.microsoft.com/v1.0/sites/$siteId/drives" -Headers $headers
-      $driveId = $driveResponse.value.Where({$_.name -eq $params.library}).id
-      
-      $fileName = Split-Path $dllPath -Leaf
-      
-      $uploadUri = "https://graph.microsoft.com/v1.0/sites/${siteId}/drives/${driveId}/root:/${fileName}:/content"
-      
-      Invoke-RestMethod -Uri $uploadUri -Headers $headers -Method Put -Body ([System.IO.File]::ReadAllBytes($dllPath)) -ContentType "application/octet-stream"
-  displayName: 'Upload to SharePoint'
-
-
-
-# Publicar la dll en artifacts de Azure Devops del proyecto 
-- task: PublishBuildArtifacts@1
-  inputs:
-    pathToPublish: '$(Build.ArtifactStagingDirectory)/dll-artifacts'
-    artifactName: 'dll-artifacts'
-    publishLocation: 'Container'
-  displayName: 'Publish DLL artifacts'
+- stage: PublishArtifacts
+  jobs:
+  - job: PublishDLLArtifacts
+    steps:
+    - task: PublishBuildArtifacts@1
+      inputs:
+        pathToPublish: '$(Build.ArtifactStagingDirectory)/dll-artifacts'
+        artifactName: 'dll-artifacts'
+        publishLocation: 'Container'
+      displayName: 'Publish DLL artifacts'
