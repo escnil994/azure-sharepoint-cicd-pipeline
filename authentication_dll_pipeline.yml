@@ -2,7 +2,6 @@
 
 
 
-
 trigger:
 - main
 
@@ -22,17 +21,14 @@ stages:
         packageType: 'sdk'
         version: '8.x'
         installationPath: $(Agent.ToolsDirectory)/dotnet
-
     - script: |
         dotnet build --configuration $(buildConfiguration)
       displayName: 'Build project'
-
     - task: CopyFiles@2
       inputs:
         contents: 'bin/Release/**/*.dll'
         targetFolder: '$(Build.ArtifactStagingDirectory)/dll-artifacts'
         flattenFolders: true
-
 
 - stage: PublishArtifacts
   jobs:
