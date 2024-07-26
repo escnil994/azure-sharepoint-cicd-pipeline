@@ -33,6 +33,19 @@ stages:
         targetFolder: '$(Build.ArtifactStagingDirectory)/dll-artifacts'
         flattenFolders: true
 
+
+- stage: PublishArtifacts
+  jobs:
+  - job: PublishDLLArtifacts
+    steps:
+    - task: PublishBuildArtifacts@1
+      inputs:
+        pathToPublish: '$(Build.ArtifactStagingDirectory)/dll-artifacts'
+        artifactName: 'dll-artifacts'
+        publishLocation: 'Container'
+      displayName: 'Publish DLL artifacts'
+
+
 - stage: PublishToSharePoint
   jobs:
   - job: UploadToSharePoint
@@ -81,13 +94,3 @@ stages:
           Invoke-RestMethod -Uri $uploadUri -Headers $headers -Method Put -Body ([System.IO.File]::ReadAllBytes($dllPath)) -ContentType "application/octet-stream"
       displayName: 'Upload to SharePoint'
 
-- stage: PublishArtifacts
-  jobs:
-  - job: PublishDLLArtifacts
-    steps:
-    - task: PublishBuildArtifacts@1
-      inputs:
-        pathToPublish: '$(Build.ArtifactStagingDirectory)/dll-artifacts'
-        artifactName: 'dll-artifacts'
-        publishLocation: 'Container'
-      displayName: 'Publish DLL artifacts'
