@@ -60,7 +60,7 @@ stages:
        inputs:
          buildType: 'current'
          downloadType: 'single'
-         artifactName: 'dll-artifacts'
+         artifactName: 'dll'
          downloadPath: '$(System.ArtifactsDirectory)'
      - task: PowerShell@2
        displayName: 'Upload to SharePoint'
