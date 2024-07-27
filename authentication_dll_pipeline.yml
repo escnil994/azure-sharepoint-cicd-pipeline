@@ -24,23 +24,27 @@ stages:
       vmImage: 'windows-latest'
     
     steps:
-    - task: NuGetToolInstaller@1
-      displayName: 'Use NuGet'
-
-    - task: NuGetCommand@2
-      displayName: 'NuGet restore'
+    - task: UseDotNet@2
       inputs:
-        restoreSolution: '$(solution)'
+        packageType: 'sdk'
+        version: '8.x' 
+        installationPath: $(Agent.ToolsDirectory)/dotnet
 
     - task: DotNetCoreCLI@2
-      displayName: 'Build'
+      displayName: 'Build project'
       inputs:
         command: 'build'
         projects: '**/*.csproj'
-        arguments: '--configuration ${{ parameters.buildConfiguration }}'
+        arguments: '--configuration $(buildConfiguration)'
 
+    - task: CopyFiles@2
+      inputs:
+        contents: '**/*.dll'
+        targetFolder: '$(Build.ArtifactStagingDirectory)'
+    
     - task: PublishBuildArtifacts@1
-      displayName: 'Publish Artifact'
       inputs:
         pathToPublish: '$(Build.ArtifactStagingDirectory)'
-        artifactName: 'drop'
+        artifactName: 'dll-artifacts'  # Usa un nombre descriptivo para el artefacto
+        publishLocation: 'Container'
+      displayName: 'Publish DLL artifacts'
