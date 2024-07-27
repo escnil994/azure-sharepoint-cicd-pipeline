@@ -1,72 +1,68 @@
 parameters:
-  - name: projectName
-    type: string
-    default: 'test'
-  - name: buildConfiguration
-    type: string
-    default: 'Release'
+ - name: projectName
+   type: string
+   default: 'test'
+ - name: buildConfiguration
+   type: string
+   default: 'Release'
 
 variables:
-  - name: solution
-    value: '**/*.sln'
-  - name: buildPlatform
-    value: 'Any CPU'
+ - name: solution
+   value: '**/*.sln'
+ - name: buildPlatform
+   value: 'Any CPU'
 
 trigger:
-  - main
+ - main
 
 stages:
 - stage: Build
   displayName: 'Build ${{ parameters.projectName }}'
   jobs:
-  - job: BuildJob
-    pool:
-      vmImage: 'windows-latest'
-    
-    steps:
-    - task: UseDotNet@2
-      inputs:
-        packageType: 'sdk'
-        version: '8.x' 
-        installationPath: $(Agent.ToolsDirectory)/dotnet
+   - job: BuildJob
+     pool:
+       vmImage: 'windows-latest'
+     steps:
+     - task: UseDotNet@2
+       inputs:
+         packageType: 'sdk'
+         version: '8.x'
+         installationPath: $(Agent.ToolsDirectory)/dotnet
+     - task: DotNetCoreCLI@2
+       displayName: 'Build project'
+       inputs:
+         command: 'build'
+         projects: '**/*.csproj'
+         arguments: '--configuration $(buildConfiguration)'
+     - task: CopyFiles@2
+       inputs:
+         contents: 'bin/**/*.dll'
+         targetFolder: '$(Build.ArtifactStagingDirectory)'
+     - task: PublishBuildArtifacts@1
+       inputs:
+         pathToPublish: '$(Build.ArtifactStagingDirectory)'
+         artifactName: 'dll-artifacts'
+         publishLocation: 'Container'
+       displayName: 'Publish DLL artifacts'
 
-    - task: DotNetCoreCLI@2
-      displayName: 'Build project'
-      inputs:
-        command: 'build'
-        projects: '**/*.csproj'
-        arguments: '--configuration $(buildConfiguration)'
-
-    - task: CopyFiles@2
-      inputs:
-        contents: 'bin/**/*.dll'
-        targetFolder: '$(Build.ArtifactStagingDirectory)'
-    
-    - task: PublishBuildArtifacts@1
-      inputs:
-        pathToPublish: '$(Build.ArtifactStagingDirectory)'
-        artifactName: 'dll-artifacts'  
-        publishLocation: 'Container'
-      displayName: 'Publish DLL artifacts'
-  
-- stage: 
-  displayName: 'Uploading to SharePoint'
+- stage: Show_Artifact_Path
+  displayName: 'Show Artifact Path'
+  dependsOn: Build
   jobs:
-    - job: 'Shown_artifact'
-      steps:
-        - task: PowerShell@2
-          inputs:
-            targetType: 'inline'
-            script: |
-              $params = @{
-                clientId    = "$(CLIENT_ID)"
-                clientSecret = "$(CLIENT_SECRET)"
-                tenantId    = "$(TENANT_ID)"
-                domain      = "$(SHAREPOINT_DOMAIN)"
-                sitePath    = "$(SHAREPOINT_SITE)"
-                library     = "$(SHAREPOINT_LIBRARY_NAME)"
-              }
-              
-              $dllPath = $(Build.ArtifactStagingDirectory)
-              Write-Host "Listado de archivos en $(Build.ArtifactStagingDirectory):"
-              Get-ChildItem -Path $dllPath -Recurse
+   - job: Show_Artifact
+     pool:
+       vmImage: 'windows-latest'
+     steps:
+     - task: DownloadBuildArtifacts@0
+       inputs:
+         buildType: 'current'
+         downloadType: 'single'
+         artifactName: 'dll-artifacts'
+         downloadPath: '$(System.ArtifactsDirectory)'
+     - task: PowerShell@2
+       inputs:
+         targetType: 'inline'
+         script: |
+           $artifactPath = "$(System.ArtifactsDirectory)/dll-artifacts"
+           Write-Host "Listado de archivos en $artifactPath:"
+           Get-ChildItem -Path $artifactPath -Recurse
