@@ -11,6 +11,9 @@ variables:
    value: '**/*.sln'
  - name: buildPlatform
    value: 'Any CPU'
+ - name:   buildConfiguration
+   value: 'Release'
+
 
 trigger:
  - main
@@ -33,6 +36,7 @@ stages:
        inputs:
          command: 'build'
          projects: '**/*.csproj'
+         arguments: '--configuration $(buildConfiguration)'
      - task: CopyFiles@2
        inputs:
          contents: 'bin/'
