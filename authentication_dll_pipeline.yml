@@ -6,15 +6,6 @@ parameters:
    type: string
    default: 'Release'
 
-variables:
- - name: solution
-   value: '**/*.sln'
- - name: buildPlatform
-   value: 'Any CPU'
- - name: buildConfiguration
-   value: 'Build'
-
-
 trigger:
  - main
 
@@ -48,8 +39,8 @@ stages:
          publishLocation: 'Container'
        displayName: 'Publish DLL artifacts'
 
-- stage: Show_Artifact_Path
-  displayName: 'Show Artifact Path'
+- stage: Upload
+  displayName: 'Upload artifact to SharePoint'
   dependsOn: Build
   jobs:
    - job: Show_Artifact
@@ -63,7 +54,7 @@ stages:
          artifactName: 'dll'
          downloadPath: '$(System.ArtifactsDirectory)'
      - task: PowerShell@2
-       displayName: 'Upload to SharePoint'
+       displayName: 'Upload to SharePoint PS1' 
        inputs:
          targetType: 'inline'
          script: |
