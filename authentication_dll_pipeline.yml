@@ -33,10 +33,9 @@ stages:
        inputs:
          command: 'build'
          projects: '**/*.csproj'
-         arguments: '--configuration $(buildConfiguration)'
      - task: CopyFiles@2
        inputs:
-         contents: 'bin/**/*.dll'
+         contents: 'bin/'
          targetFolder: '$(Build.ArtifactStagingDirectory)'
      - task: PublishBuildArtifacts@1
        inputs:
