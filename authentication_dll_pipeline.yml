@@ -27,7 +27,7 @@ stages:
        inputs:
          command: 'build'
          projects: '**/*.csproj'
-         arguments: '--configuration $(buildConfiguration)'
+         arguments: '--configuration ${{ parameters.buildConfiguration }}'
      - task: CopyFiles@2
        inputs:
          contents: 'bin/**'
