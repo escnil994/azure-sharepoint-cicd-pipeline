@@ -64,5 +64,5 @@ stages:
          targetType: 'inline'
          script: |
            $artifactPath = "$(System.ArtifactsDirectory)/dll-artifacts"
-           Write-Host "Listado de archivos en $artifactPath:"
+           Write-Host "Listado de archivos en ${artifactPath}:"
            Get-ChildItem -Path $artifactPath -Recurse
