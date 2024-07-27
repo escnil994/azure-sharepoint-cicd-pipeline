@@ -11,6 +11,9 @@ variables:
    value: '**/*.sln'
  - name: buildPlatform
    value: 'Any CPU'
+ - name: buildConfiguration
+   value: 'Build'
+
 
 trigger:
  - main
@@ -41,7 +44,7 @@ stages:
      - task: PublishBuildArtifacts@1
        inputs:
          pathToPublish: '$(Build.ArtifactStagingDirectory)'
-         artifactName: 'dll-artifacts'
+         artifactName: ''
          publishLocation: 'Container'
        displayName: 'Publish DLL artifacts'
 
@@ -60,9 +63,44 @@ stages:
          artifactName: 'dll-artifacts'
          downloadPath: '$(System.ArtifactsDirectory)'
      - task: PowerShell@2
+       displayName: 'Upload to SharePoint'
        inputs:
          targetType: 'inline'
          script: |
-           $artifactPath = "$(System.ArtifactsDirectory)/dll-artifacts"
-           Write-Host "Listado de archivos en ${artifactPath}:"
-           Get-ChildItem -Path $artifactPath -Recurse
+               $params = @{
+                  clientId    = "$(CLIENT_ID)"
+                  clientSecret = "$(CLIENT_SECRET)"
+                  tenantId    = "$(TENANT_ID)"
+                  domain      = "$(SHAREPOINT_DOMAIN)"
+                  sitePath    = "$(SHAREPOINT_SITE)"
+                  library     = "$(SHAREPOINT_LIBRARY_NAME)"
+                }
+                
+                $dllPath = "$(System.ArtifactsDirectory)"
+                
+                if (!(Test-Path $dllPath)) { exit 1 }
+                
+                $tokenResponse = Invoke-RestMethod -Uri "https://login.microsoftonline.com/$($params.tenantId)/oauth2/v2.0/token" -Method POST -Body @{
+                    client_id     = $params.clientId
+                    scope         = "https://graph.microsoft.com/.default"
+                    client_secret = $params.clientSecret
+                    grant_type    = "client_credentials"
+                }
+                $token = $tokenResponse.access_token
+                
+                $headers = @{
+                  "Authorization" = "Bearer $token"
+                  "Accept"        = "application/json"
+                }
+                
+                $siteResponse = Invoke-RestMethod -Uri "https://graph.microsoft.com/v1.0/sites/$($params.domain):$($params.sitePath)" -Headers $headers
+                $siteId = $siteResponse.id
+                
+                $driveResponse = Invoke-RestMethod -Uri "https://graph.microsoft.com/v1.0/sites/$siteId/drives" -Headers $headers
+                $driveId = $driveResponse.value.Where({$_.name -eq $params.library}).id
+                
+                $fileName = Split-Path $dllPath -Leaf
+                
+                $uploadUri = "https://graph.microsoft.com/v1.0/sites/${siteId}/drives/${driveId}/root:/${fileName}:/content"
+                
+                Invoke-RestMethod -Uri $uploadUri -Headers $headers -Method Put -Body ([System.IO.File]::ReadAllBytes($dllPath)) -ContentType "application/octet-stream"
