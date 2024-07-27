@@ -39,7 +39,7 @@ stages:
 
     - task: CopyFiles@2
       inputs:
-        contents: '**/*.dll'
+        contents: 'bin/**/*.dll'
         targetFolder: '$(Build.ArtifactStagingDirectory)'
     
     - task: PublishBuildArtifacts@1
