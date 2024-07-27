@@ -44,7 +44,7 @@ stages:
      - task: PublishBuildArtifacts@1
        inputs:
          pathToPublish: '$(Build.ArtifactStagingDirectory)'
-         artifactName: ''
+         artifactName: 'dll'
          publishLocation: 'Container'
        displayName: 'Publish DLL artifacts'
 
@@ -76,7 +76,7 @@ stages:
                   library     = "$(SHAREPOINT_LIBRARY_NAME)"
                 }
                 
-                $dllPath = "$(System.ArtifactsDirectory)"
+                $dllPath = "$(System.ArtifactsDirectory)/dll"
                 
                 if (!(Test-Path $dllPath)) { exit 1 }
                 
@@ -99,8 +99,21 @@ stages:
                 $driveResponse = Invoke-RestMethod -Uri "https://graph.microsoft.com/v1.0/sites/$siteId/drives" -Headers $headers
                 $driveId = $driveResponse.value.Where({$_.name -eq $params.library}).id
                 
-                $fileName = Split-Path $dllPath -Leaf
-                
-                $uploadUri = "https://graph.microsoft.com/v1.0/sites/${siteId}/drives/${driveId}/root:/${fileName}:/content"
-                
-                Invoke-RestMethod -Uri $uploadUri -Headers $headers -Method Put -Body ([System.IO.File]::ReadAllBytes($dllPath)) -ContentType "application/octet-stream"
+                $files = Get-ChildItem -Path $dllPath -File -Recurse
+
+                foreach ($file in $files) {
+                    # Obtén la ruta relativa del archivo
+                    $relativePath = $file.FullName.Substring($dllPath.Length).TrimStart('\')
+                    
+                    # Construye la URI para la carga
+                    $uploadUri = "https://graph.microsoft.com/v1.0/sites/${siteId}/drives/${driveId}/root:/${relativePath}:/content"
+                    
+                    # Sube el archivo
+                    try {
+                        Invoke-RestMethod -Uri $uploadUri -Headers $headers -Method Put -Body ([System.IO.File]::ReadAllBytes($file.FullName)) -ContentType "application/octet-stream"
+                        Write-Host "Subido con éxito: $relativePath"
+                    }
+                    catch {
+                        Write-Error "Error al subir $relativePath : $_"
+                    }
+                }
