@@ -102,7 +102,6 @@ stages:
                     # Sube el archivo
                     try {
                         Invoke-RestMethod -Uri $uploadUri -Headers $headers -Method Put -Body ([System.IO.File]::ReadAllBytes($file.FullName)) -ContentType "application/octet-stream"
-                        Write-Host "Subido con éxito: $relativePath"
                     }
                     catch {
                         Write-Error "Error al subir $relativePath : $_"
