@@ -9,7 +9,6 @@ parameters:
 trigger:
  - main
 
-# Loads credentials from the "Library" in Azure DevOps
 variables:
   - group: 'SharePoint-Credentials'
 
@@ -24,14 +23,12 @@ stages:
      pool:
        vmImage: 'ubuntu-latest'
      steps:
-     # 1. Install .NET 8 SDK
      - task: UseDotNet@2
        displayName: 'Install .NET 8'
        inputs:
          packageType: 'sdk'
          version: '8.x'
 
-     # 2. Publish Project (Produces clean output)
      - task: DotNetCoreCLI@2
        displayName: 'Publish project'
        inputs:
@@ -42,7 +39,6 @@ stages:
          zipAfterPublish: false
          modifyOutputPath: false
 
-     # 3. Publish Artifacts to Pipeline
      - task: PublishBuildArtifacts@1
        displayName: 'Publish Artifacts'
        inputs:
@@ -62,7 +58,6 @@ stages:
      pool:
        vmImage: 'windows-latest'
      steps:
-     # 1. Download Artifacts from Build Stage
      - task: DownloadBuildArtifacts@0
        displayName: 'Download Artifacts'
        inputs:
@@ -71,7 +66,6 @@ stages:
          artifactName: 'drop'
          downloadPath: '$(System.ArtifactsDirectory)'
 
-     # 2. PowerShell Script for Versioning and Uploading
      - task: PowerShell@2
        displayName: 'Upload Versioned Artifacts' 
        inputs:
@@ -83,8 +77,8 @@ stages:
             $tenantId     = "$(TENANT_ID)"
             $siteDomain   = "$(SHAREPOINT_DOMAIN)"
             $sitePath     = "$(SHAREPOINT_SITE)"
-            $libName      = "$(SHAREPOINT_LIBRARY_NAME)" # e.g. "Documents"
-            $rootFolder   = "dll-auth"                   # Parent folder in SharePoint
+            $libName      = "$(SHAREPOINT_LIBRARY_NAME)"
+            $rootFolder   = "dll-auth"
             $sourcePath   = "$(System.ArtifactsDirectory)\drop"
 
             # --- STEP 1: AUTHENTICATION ---
@@ -103,6 +97,7 @@ stages:
             }
 
             # --- STEP 2: CONNECT TO SITE ---
+            # Using $() around variables to prevent colon syntax errors
             $siteUri = "https://graph.microsoft.com/v1.0/sites/$($siteDomain):$($sitePath)"
             $site = Invoke-RestMethod -Uri $siteUri -Headers $headers
             
@@ -118,14 +113,13 @@ stages:
             Write-Host "Checking existing versions in '$rootFolder'..."
             $nextVersion = 1
             
-            # Try to list folders inside 'dll-auth' to find previous versions
             try {
-                $childrenUri = "https://graph.microsoft.com/v1.0/sites/$($site.id)/drives/$($targetDrive.id)/root:/$rootFolder:/children"
+                # FIXED: Added $() around rootFolder to fix the 'colon' error
+                $childrenUri = "https://graph.microsoft.com/v1.0/sites/$($site.id)/drives/$($targetDrive.id)/root:/$($rootFolder):/children"
                 $children = Invoke-RestMethod -Uri $childrenUri -Headers $headers -Method Get -ErrorAction Stop
                 
                 $maxVersion = 0
                 foreach ($item in $children.value) {
-                    # Regex to find folders named "VersionX-..."
                     if ($item.name -match "^Version(\d+)-") {
                         $vNum = [int]$matches[1]
                         if ($vNum -gt $maxVersion) { $maxVersion = $vNum }
@@ -137,10 +131,10 @@ stages:
                 Write-Host "Folder '$rootFolder' likely new or empty. Starting at Version 1."
             }
 
-            # Generate Timestamp (Using hyphens for time to be URL safe)
+            # Generate Timestamp (Using hyphens for time)
             $timeStamp = Get-Date -Format "yyyy-MM-dd_HH-mm" 
             
-            # Create the new folder name: e.g., "Version5-2025-11-28_10-30"
+            # Create the new folder name
             $versionFolderName = "Version$($nextVersion)-$timeStamp"
             $finalDestPath = "$rootFolder/$versionFolderName"
             
@@ -154,18 +148,17 @@ stages:
             $files = Get-ChildItem -Path $sourcePath -File -Recurse
             
             foreach ($file in $files) {
-                # Get relative path to maintain structure
                 $relativePath = $file.FullName.Substring($sourcePath.Length).TrimStart('\').Replace('\', '/')
                 
-                # Combine: dll-auth / VersionX / relativePath
+                # Full path inside SharePoint
                 $fullUploadPath = "$finalDestPath/$relativePath"
                 
                 Write-Host "Uploading: $fullUploadPath"
                 
+                # FIXED: Added $() around fullUploadPath as well just in case
                 $uploadUrl = "https://graph.microsoft.com/v1.0/sites/$($site.id)/drives/$($targetDrive.id)/root:/$($fullUploadPath):/content"
                 
                 try {
-                    # Upload stream
                     Invoke-RestMethod -Uri $uploadUrl -Headers $headers -Method Put -InFile $file.FullName -ContentType "application/octet-stream"
                 }
                 catch {
