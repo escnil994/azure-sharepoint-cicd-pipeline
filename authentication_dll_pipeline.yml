@@ -9,88 +9,156 @@ parameters:
 trigger:
  - main
 
+# Load credentials from Azure DevOps Library
 variables:
   - group: 'SharePoint-Credentials'
 
 stages:
+# --------------------------------------------------------------------------
+# STAGE 1: BUILD & PUBLISH
+# Compiles the code and prepares the files for deployment
+# --------------------------------------------------------------------------
 - stage: Build
   displayName: 'Build ${{ parameters.projectName }}'
   jobs:
    - job: BuildJob
      pool:
-       vmImage: 'ubuntu-latest'
+       vmImage: 'ubuntu-latest' # Linux is faster/cheaper for .NET Core/8
      steps:
+     # 1. Install .NET 8 SDK
      - task: UseDotNet@2
+       displayName: 'Install .NET 8'
        inputs:
          packageType: 'sdk'
          version: '8.x'
+
+     # 2. Publish Project
+     # Uses 'publish' instead of 'build' to produce a clean, production-ready output
      - task: DotNetCoreCLI@2
        displayName: 'Publish project'
        inputs:
          command: 'publish'
          publishWebProjects: false
          projects: '**/*.csproj'
+         # Output directly to the Staging Directory to avoid copying later
          arguments: '--configuration ${{ parameters.buildConfiguration }} --output $(Build.ArtifactStagingDirectory)'
          zipAfterPublish: false
          modifyOutputPath: false
+
+     # 3. Upload Artifacts
+     # Saves the compiled files so the next stage can use them
      - task: PublishBuildArtifacts@1
+       displayName: 'Publish Artifacts to Pipeline'
        inputs:
          pathToPublish: '$(Build.ArtifactStagingDirectory)'
          artifactName: 'drop'
          publishLocation: 'Container'
-       displayName: 'Publish Artifacts'
 
+# --------------------------------------------------------------------------
+# STAGE 2: UPLOAD TO SHAREPOINT
+# Downloads artifacts and uploads them via Graph API using PowerShell
+# --------------------------------------------------------------------------
 - stage: Upload
   displayName: 'Upload to SharePoint'
   dependsOn: Build
-  condition: succeeded()
+  condition: succeeded() # Only run if Build passed
   jobs:
    - job: UploadJob
      pool:
-       vmImage: 'windows-latest'
+       vmImage: 'windows-latest' # Windows preferred for PowerShell path handling
      steps:
+     # 1. Download Artifacts
+     # Retrieves the files generated in the Build stage
      - task: DownloadBuildArtifacts@0
+       displayName: 'Download Artifacts'
        inputs:
          buildType: 'current'
          downloadType: 'single'
          artifactName: 'drop'
          downloadPath: '$(System.ArtifactsDirectory)'
+
+     # 2. Run Upload Script
+     # Handles Authentication and file streaming to SharePoint
      - task: PowerShell@2
        displayName: 'Upload via Graph API' 
        inputs:
          targetType: 'inline'
          script: |
+            # --- CONFIGURATION ---
             $clientId     = "$(CLIENT_ID)"
             $clientSecret = "$(CLIENT_SECRET)"
             $tenantId     = "$(TENANT_ID)"
-            $siteDomain   = "$(SHAREPOINT_DOMAIN)"
-            $sitePath     = "$(SHAREPOINT_SITE)"
-            $libName      = "$(SHAREPOINT_LIBRARY_NAME)"
+            $siteDomain   = "$(SHAREPOINT_DOMAIN)"       # e.g., company.sharepoint.com
+            $sitePath     = "$(SHAREPOINT_SITE)"         # e.g., /sites/mysite
+            $libName      = "$(SHAREPOINT_LIBRARY_NAME)" # e.g., "Documents"
+            $targetFolder = "dll-auth"                   # The specific folder for your DLLs
             $sourcePath   = "$(System.ArtifactsDirectory)\drop"
 
+            # --- STEP 1: VALIDATION ---
+            # Ensure the build artifacts exist locally before trying to connect
+            if (-not (Test-Path $sourcePath)) {
+                Write-Error "Fatal: Source path does not exist: $sourcePath"
+                exit 1
+            }
+
+            # --- STEP 2: AUTHENTICATION ---
+            # Get OAuth2 Token from Azure AD (Entra ID)
             $tokenBody = @{
                 client_id     = $clientId
                 scope         = "https://graph.microsoft.com/.default"
                 client_secret = $clientSecret
                 grant_type    = "client_credentials"
             }
-            $tokenResponse = Invoke-RestMethod -Uri "https://login.microsoftonline.com/$tenantId/oauth2/v2.0/token" -Method POST -Body $tokenBody
-            $headers = @{ "Authorization" = "Bearer $($tokenResponse.access_token)" }
+            
+            try {
+                $tokenResponse = Invoke-RestMethod -Uri "https://login.microsoftonline.com/$tenantId/oauth2/v2.0/token" -Method POST -Body $tokenBody
+                $headers = @{ "Authorization" = "Bearer $($tokenResponse.access_token)" }
+            } catch {
+                Write-Error "Auth Failed. Check Client ID/Secret."
+                exit 1
+            }
 
+            # --- STEP 3: RESOLVE SHAREPOINT RESOURCES ---
+            Write-Host "Connecting to Site: $siteDomain : $sitePath"
+            
+            # Get Site ID (Using sub-expression syntax $() to avoid parsing errors)
             $siteUri = "https://graph.microsoft.com/v1.0/sites/$($siteDomain):$($sitePath)"
             $site = Invoke-RestMethod -Uri $siteUri -Headers $headers
-            
+
+            # Get Drives (Libraries)
             $drives = Invoke-RestMethod -Uri "https://graph.microsoft.com/v1.0/sites/$($site.id)/drives" -Headers $headers
+            
+            # Find the specific Library (e.g., "Documents")
             $targetDrive = $drives.value | Where-Object { $_.name -eq $libName }
 
             if (-not $targetDrive) {
-                Write-Error "Library '$libName' not found"
+                Write-Host "Available Libraries: $($drives.value.name -join ', ')"
+                Write-Error "Library '$libName' not found. Please check variable SHAREPOINT_LIBRARY_NAME."
                 exit 1
             }
 
-            if (!(Test-Path $sourcePath)) {
-                Write-Error "Source path not found: $sourcePath"
-                exit 1
+            # --- STEP 4: UPLOAD LOOP ---
+            # Recursive search for files
+            $files = Get-ChildItem -Path $sourcePath -File -Recurse
+            
+            foreach ($file in $files) {
+                # Calculate relative path (keeps folder structure if any)
+                $relativePath = $file.FullName.Substring($sourcePath.Length).TrimStart('\').Replace('\', '/')
+                
+                # Construct path: Library -> Folder -> File
+                $finalPath = "$targetFolder/$relativePath"
+                
+                Write-Host "Uploading: $finalPath"
+                
+                # Graph API Endpoint for Upload
+                $uploadUrl = "https://graph.microsoft.com/v1.0/sites/$($site.id)/drives/$($targetDrive.id)/root:/$($finalPath):/content"
+                
+                try {
+                    # Use -InFile to stream data (Low Memory Usage) instead of loading into RAM
+                    Invoke-RestMethod -Uri $uploadUrl -Headers $headers -Method Put -InFile $file.FullName -ContentType "application/octet-stream"
+                }
+                catch {
+                    Write-Error "Upload failed for $relativePath : $_"
+                    # We do not exit here, to allow other files to proceed
+                }
             }
-
-            $files = Get-ChildItem -
