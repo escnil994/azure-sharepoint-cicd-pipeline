@@ -10,11 +10,11 @@ trigger:
  - main
 
 variables:
-  - group: 'SharePoint-Credentials' 
+  - group: 'SharePoint-Credentials'
 
 stages:
 - stage: Build
-  displayName: 'Build & Publish ${{ parameters.projectName }}'
+  displayName: 'Build ${{ parameters.projectName }}'
   jobs:
    - job: BuildJob
      pool:
@@ -24,7 +24,6 @@ stages:
        inputs:
          packageType: 'sdk'
          version: '8.x'
-         
      - task: DotNetCoreCLI@2
        displayName: 'Publish project'
        inputs:
@@ -34,7 +33,6 @@ stages:
          arguments: '--configuration ${{ parameters.buildConfiguration }} --output $(Build.ArtifactStagingDirectory)'
          zipAfterPublish: false
          modifyOutputPath: false
-
      - task: PublishBuildArtifacts@1
        inputs:
          pathToPublish: '$(Build.ArtifactStagingDirectory)'
@@ -57,22 +55,19 @@ stages:
          downloadType: 'single'
          artifactName: 'drop'
          downloadPath: '$(System.ArtifactsDirectory)'
-         
      - task: PowerShell@2
-       displayName: 'Upload to SharePoint via Graph API' 
+       displayName: 'Upload via Graph API' 
        inputs:
          targetType: 'inline'
          script: |
-            # Definir parámetros
             $clientId     = "$(CLIENT_ID)"
             $clientSecret = "$(CLIENT_SECRET)"
             $tenantId     = "$(TENANT_ID)"
-            $siteDomain   = "$(SHAREPOINT_DOMAIN)" # ej: tuempresa.sharepoint.com
-            $sitePath     = "$(SHAREPOINT_SITE)"   # ej: /sites/tusitio
+            $siteDomain   = "$(SHAREPOINT_DOMAIN)"
+            $sitePath     = "$(SHAREPOINT_SITE)"
             $libName      = "$(SHAREPOINT_LIBRARY_NAME)"
             $sourcePath   = "$(System.ArtifactsDirectory)\drop"
 
-            # 1. Obtener Token
             $tokenBody = @{
                 client_id     = $clientId
                 scope         = "https://graph.microsoft.com/.default"
@@ -82,38 +77,20 @@ stages:
             $tokenResponse = Invoke-RestMethod -Uri "https://login.microsoftonline.com/$tenantId/oauth2/v2.0/token" -Method POST -Body $tokenBody
             $headers = @{ "Authorization" = "Bearer $($tokenResponse.access_token)" }
 
-            # 2. Obtener IDs de Sitio y Drive (Librería)
-            # Nota: Usamos Write-Host para depuración en los logs de Azure DevOps
-            Write-Host "Buscando sitio: $siteDomain:$sitePath"
-            $site = Invoke-RestMethod -Uri "https://graph.microsoft.com/v1.0/sites/$($siteDomain):$($sitePath)" -Headers $headers
+            $siteUri = "https://graph.microsoft.com/v1.0/sites/$($siteDomain):$($sitePath)"
+            $site = Invoke-RestMethod -Uri $siteUri -Headers $headers
             
-            Write-Host "Buscando librería: $libName"
             $drives = Invoke-RestMethod -Uri "https://graph.microsoft.com/v1.0/sites/$($site.id)/drives" -Headers $headers
             $targetDrive = $drives.value | Where-Object { $_.name -eq $libName }
 
             if (-not $targetDrive) {
-                Write-Error "No se encontró la librería '$libName'"
+                Write-Error "Library '$libName' not found"
                 exit 1
             }
 
-            # 3. Subir archivos
-            $files = Get-ChildItem -Path $sourcePath -File -Recurse
-            
-            foreach ($file in $files) {
-                # Calcular ruta relativa para mantener estructura de carpetas si existe
-                $relativePath = $file.FullName.Substring($sourcePath.Length).TrimStart('\').Replace('\', '/')
-                
-                Write-Host "Subiendo: $relativePath"
-                
-                # URL de subida
-                $uploadUrl = "https://graph.microsoft.com/v1.0/sites/$($site.id)/drives/$($targetDrive.id)/root:/$($relativePath):/content"
-                
-                try {
-                    # MEJORA CRÍTICA: Usar -InFile en lugar de cargar bytes en memoria
-                    Invoke-RestMethod -Uri $uploadUrl -Headers $headers -Method Put -InFile $file.FullName -ContentType "application/octet-stream"
-                }
-                catch {
-                    Write-Error "Error subiendo $relativePath : $_"
-                    # No hacemos exit 1 para intentar subir el resto de archivos
-                }
+            if (!(Test-Path $sourcePath)) {
+                Write-Error "Source path not found: $sourcePath"
+                exit 1
             }
+
+            $files = Get-ChildItem -
