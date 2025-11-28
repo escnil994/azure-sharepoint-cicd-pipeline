@@ -9,21 +9,20 @@ parameters:
 trigger:
  - main
 
-# Load credentials from Azure DevOps Library
+# Loads credentials from the "Library" in Azure DevOps
 variables:
   - group: 'SharePoint-Credentials'
 
 stages:
 # --------------------------------------------------------------------------
 # STAGE 1: BUILD & PUBLISH
-# Compiles the code and prepares the files for deployment
 # --------------------------------------------------------------------------
 - stage: Build
   displayName: 'Build ${{ parameters.projectName }}'
   jobs:
    - job: BuildJob
      pool:
-       vmImage: 'ubuntu-latest' # Linux is faster/cheaper for .NET Core/8
+       vmImage: 'ubuntu-latest'
      steps:
      # 1. Install .NET 8 SDK
      - task: UseDotNet@2
@@ -32,43 +31,38 @@ stages:
          packageType: 'sdk'
          version: '8.x'
 
-     # 2. Publish Project
-     # Uses 'publish' instead of 'build' to produce a clean, production-ready output
+     # 2. Publish Project (Produces clean output)
      - task: DotNetCoreCLI@2
        displayName: 'Publish project'
        inputs:
          command: 'publish'
          publishWebProjects: false
          projects: '**/*.csproj'
-         # Output directly to the Staging Directory to avoid copying later
          arguments: '--configuration ${{ parameters.buildConfiguration }} --output $(Build.ArtifactStagingDirectory)'
          zipAfterPublish: false
          modifyOutputPath: false
 
-     # 3. Upload Artifacts
-     # Saves the compiled files so the next stage can use them
+     # 3. Publish Artifacts to Pipeline
      - task: PublishBuildArtifacts@1
-       displayName: 'Publish Artifacts to Pipeline'
+       displayName: 'Publish Artifacts'
        inputs:
          pathToPublish: '$(Build.ArtifactStagingDirectory)'
          artifactName: 'drop'
          publishLocation: 'Container'
 
 # --------------------------------------------------------------------------
-# STAGE 2: UPLOAD TO SHAREPOINT
-# Downloads artifacts and uploads them via Graph API using PowerShell
+# STAGE 2: UPLOAD TO SHAREPOINT (VERSIONED)
 # --------------------------------------------------------------------------
 - stage: Upload
   displayName: 'Upload to SharePoint'
   dependsOn: Build
-  condition: succeeded() # Only run if Build passed
+  condition: succeeded()
   jobs:
    - job: UploadJob
      pool:
-       vmImage: 'windows-latest' # Windows preferred for PowerShell path handling
+       vmImage: 'windows-latest'
      steps:
-     # 1. Download Artifacts
-     # Retrieves the files generated in the Build stage
+     # 1. Download Artifacts from Build Stage
      - task: DownloadBuildArtifacts@0
        displayName: 'Download Artifacts'
        inputs:
@@ -77,10 +71,9 @@ stages:
          artifactName: 'drop'
          downloadPath: '$(System.ArtifactsDirectory)'
 
-     # 2. Run Upload Script
-     # Handles Authentication and file streaming to SharePoint
+     # 2. PowerShell Script for Versioning and Uploading
      - task: PowerShell@2
-       displayName: 'Upload via Graph API' 
+       displayName: 'Upload Versioned Artifacts' 
        inputs:
          targetType: 'inline'
          script: |
@@ -88,77 +81,94 @@ stages:
             $clientId     = "$(CLIENT_ID)"
             $clientSecret = "$(CLIENT_SECRET)"
             $tenantId     = "$(TENANT_ID)"
-            $siteDomain   = "$(SHAREPOINT_DOMAIN)"       # e.g., company.sharepoint.com
-            $sitePath     = "$(SHAREPOINT_SITE)"         # e.g., /sites/mysite
-            $libName      = "$(SHAREPOINT_LIBRARY_NAME)" # e.g., "Documents"
-            $targetFolder = "dll-auth"                   # The specific folder for your DLLs
+            $siteDomain   = "$(SHAREPOINT_DOMAIN)"
+            $sitePath     = "$(SHAREPOINT_SITE)"
+            $libName      = "$(SHAREPOINT_LIBRARY_NAME)" # e.g. "Documents"
+            $rootFolder   = "dll-auth"                   # Parent folder in SharePoint
             $sourcePath   = "$(System.ArtifactsDirectory)\drop"
 
-            # --- STEP 1: VALIDATION ---
-            # Ensure the build artifacts exist locally before trying to connect
-            if (-not (Test-Path $sourcePath)) {
-                Write-Error "Fatal: Source path does not exist: $sourcePath"
-                exit 1
-            }
-
-            # --- STEP 2: AUTHENTICATION ---
-            # Get OAuth2 Token from Azure AD (Entra ID)
+            # --- STEP 1: AUTHENTICATION ---
             $tokenBody = @{
                 client_id     = $clientId
                 scope         = "https://graph.microsoft.com/.default"
                 client_secret = $clientSecret
                 grant_type    = "client_credentials"
             }
-            
             try {
                 $tokenResponse = Invoke-RestMethod -Uri "https://login.microsoftonline.com/$tenantId/oauth2/v2.0/token" -Method POST -Body $tokenBody
                 $headers = @{ "Authorization" = "Bearer $($tokenResponse.access_token)" }
             } catch {
-                Write-Error "Auth Failed. Check Client ID/Secret."
+                Write-Error "Auth Failed. Check Client Secret."
                 exit 1
             }
 
-            # --- STEP 3: RESOLVE SHAREPOINT RESOURCES ---
-            Write-Host "Connecting to Site: $siteDomain : $sitePath"
-            
-            # Get Site ID (Using sub-expression syntax $() to avoid parsing errors)
+            # --- STEP 2: CONNECT TO SITE ---
             $siteUri = "https://graph.microsoft.com/v1.0/sites/$($siteDomain):$($sitePath)"
             $site = Invoke-RestMethod -Uri $siteUri -Headers $headers
-
-            # Get Drives (Libraries)
-            $drives = Invoke-RestMethod -Uri "https://graph.microsoft.com/v1.0/sites/$($site.id)/drives" -Headers $headers
             
-            # Find the specific Library (e.g., "Documents")
+            $drives = Invoke-RestMethod -Uri "https://graph.microsoft.com/v1.0/sites/$($site.id)/drives" -Headers $headers
             $targetDrive = $drives.value | Where-Object { $_.name -eq $libName }
 
             if (-not $targetDrive) {
-                Write-Host "Available Libraries: $($drives.value.name -join ', ')"
-                Write-Error "Library '$libName' not found. Please check variable SHAREPOINT_LIBRARY_NAME."
+                Write-Error "Library '$libName' not found."
                 exit 1
             }
 
-            # --- STEP 4: UPLOAD LOOP ---
-            # Recursive search for files
+            # --- STEP 3: CALCULATE NEXT VERSION ---
+            Write-Host "Checking existing versions in '$rootFolder'..."
+            $nextVersion = 1
+            
+            # Try to list folders inside 'dll-auth' to find previous versions
+            try {
+                $childrenUri = "https://graph.microsoft.com/v1.0/sites/$($site.id)/drives/$($targetDrive.id)/root:/$rootFolder:/children"
+                $children = Invoke-RestMethod -Uri $childrenUri -Headers $headers -Method Get -ErrorAction Stop
+                
+                $maxVersion = 0
+                foreach ($item in $children.value) {
+                    # Regex to find folders named "VersionX-..."
+                    if ($item.name -match "^Version(\d+)-") {
+                        $vNum = [int]$matches[1]
+                        if ($vNum -gt $maxVersion) { $maxVersion = $vNum }
+                    }
+                }
+                $nextVersion = $maxVersion + 1
+            }
+            catch {
+                Write-Host "Folder '$rootFolder' likely new or empty. Starting at Version 1."
+            }
+
+            # Generate Timestamp (Using hyphens for time to be URL safe)
+            $timeStamp = Get-Date -Format "yyyy-MM-dd_HH-mm" 
+            
+            # Create the new folder name: e.g., "Version5-2025-11-28_10-30"
+            $versionFolderName = "Version$($nextVersion)-$timeStamp"
+            $finalDestPath = "$rootFolder/$versionFolderName"
+            
+            Write-Host "---------------------------------------------"
+            Write-Host " NEW TARGET: $finalDestPath"
+            Write-Host "---------------------------------------------"
+
+            # --- STEP 4: UPLOAD FILES ---
+            if (!(Test-Path $sourcePath)) { Write-Error "Source path missing"; exit 1 }
+
             $files = Get-ChildItem -Path $sourcePath -File -Recurse
             
             foreach ($file in $files) {
-                # Calculate relative path (keeps folder structure if any)
+                # Get relative path to maintain structure
                 $relativePath = $file.FullName.Substring($sourcePath.Length).TrimStart('\').Replace('\', '/')
                 
-                # Construct path: Library -> Folder -> File
-                $finalPath = "$targetFolder/$relativePath"
+                # Combine: dll-auth / VersionX / relativePath
+                $fullUploadPath = "$finalDestPath/$relativePath"
                 
-                Write-Host "Uploading: $finalPath"
+                Write-Host "Uploading: $fullUploadPath"
                 
-                # Graph API Endpoint for Upload
-                $uploadUrl = "https://graph.microsoft.com/v1.0/sites/$($site.id)/drives/$($targetDrive.id)/root:/$($finalPath):/content"
+                $uploadUrl = "https://graph.microsoft.com/v1.0/sites/$($site.id)/drives/$($targetDrive.id)/root:/$($fullUploadPath):/content"
                 
                 try {
-                    # Use -InFile to stream data (Low Memory Usage) instead of loading into RAM
+                    # Upload stream
                     Invoke-RestMethod -Uri $uploadUrl -Headers $headers -Method Put -InFile $file.FullName -ContentType "application/octet-stream"
                 }
                 catch {
-                    Write-Error "Upload failed for $relativePath : $_"
-                    # We do not exit here, to allow other files to proceed
+                    Write-Error "Upload error: $_"
                 }
             }
