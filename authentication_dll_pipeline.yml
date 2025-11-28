@@ -135,7 +135,7 @@ stages:
             $timeStamp = Get-Date -Format "yyyy-MM-dd_HH-mm" 
             
             # Create the new folder name
-            $versionFolderName = "Version$($nextVersion)-$timeStamp"
+            $versionFolderName = "Version-$($nextVersion)-$timeStamp"
             $finalDestPath = "$rootFolder/$versionFolderName"
             
             Write-Host "---------------------------------------------"
